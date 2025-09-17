@@ -327,6 +327,135 @@ $optimized_css_url = get_template_directory_uri() . '/assets/css/header-optimize
         </div>
     </header>
 
+    <?php
+    // 🎯 検索結果サマリーバー（統合検索結果表示システム）
+    $search_context = function_exists('gi_get_search_results_context') ? gi_get_search_results_context() : null;
+    $is_search_page = is_post_type_archive('grant') || is_tax('grant_category') || is_tax('grant_prefecture');
+
+    if ($search_context && $is_search_page && $search_context['total_found'] > 0): ?>
+    <!-- 🎯 検索結果サマリーバー -->
+    <div id="search-results-bar" class="bg-gradient-to-r from-gi-primary-500 to-gi-accent-600 text-white shadow-lg transition-all duration-300 animate-slide-up border-b-4 border-gi-primary-700">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div class="flex flex-col lg:flex-row items-center justify-between gap-4">
+                <!-- 検索結果情報 -->
+                <div class="flex items-center gap-4 flex-wrap">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center animate-pulse-soft">
+                            <i class="fas fa-search text-lg"></i>
+                        </div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <?php echo function_exists('gi_generate_search_summary') ? 
+                                gi_generate_search_summary($search_context['total_found'], $search_context['active_filters']) : 
+                                '<strong class="text-2xl font-bold">' . number_format($search_context['total_found']) . '件</strong>'; ?>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 統計情報 -->
+                <?php if (!empty($search_context['stats'])): ?>
+                <div class="hidden md:flex items-center gap-4 text-sm">
+                    <?php if (!empty($search_context['stats']['active_grants'])): ?>
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-clock text-green-300"></i>
+                        <span class="text-white/90">募集中 <strong><?php echo number_format($search_context['stats']['active_grants']); ?>件</strong></span>
+                    </div>
+                    <?php endif; ?>
+                    
+                    <?php if (!empty($search_context['stats']['upcoming_grants'])): ?>
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-calendar-alt text-blue-300"></i>
+                        <span class="text-white/90">募集予定 <strong><?php echo number_format($search_context['stats']['upcoming_grants']); ?>件</strong></span>
+                    </div>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
+                
+                <!-- アクションボタン -->
+                <div class="flex items-center gap-2">
+                    <?php if (function_exists('gi_count_active_filters') && gi_count_active_filters($search_context['active_filters']) > 0): ?>
+                    <a href="<?php echo function_exists('gi_get_clear_filters_url') ? gi_get_clear_filters_url() : get_post_type_archive_link('grant'); ?>"
+                       class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                        <i class="fas fa-times"></i>
+                        <span>条件クリア</span>
+                    </a>
+                    <?php endif; ?>
+                    
+                    <button type="button"
+                            onclick="document.getElementById('desktop-search-btn').click()"
+                            class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                        <i class="fas fa-filter"></i>
+                        <span>絞り込み</span>
+                    </button>
+                    
+                    <button type="button"
+                            onclick="toggleSearchSummaryDetails()"
+                            class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                        <i class="fas fa-info-circle"></i>
+                        <span>詳細</span>
+                    </button>
+                </div>
+            </div>
+            
+            <!-- ページ情報と詳細情報（折り畳み可能） -->
+            <div id="search-summary-details" class="mt-3 pt-3 border-t border-white/20 text-sm hidden">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <!-- ページ情報 -->
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-file-alt text-white/70"></i>
+                        <span class="text-white/90">
+                            ページ <strong><?php echo $search_context['page_info']['current']; ?></strong> / <strong><?php echo $search_context['page_info']['total']; ?></strong>
+                            <?php if (!empty($search_context['stats']['per_page'])): ?>
+                            （1ページ<strong><?php echo $search_context['stats']['per_page']; ?>件</strong>表示）
+                            <?php endif; ?>
+                        </span>
+                    </div>
+                    
+                    <!-- アクティブフィルター詳細 -->
+                    <?php if (!empty($search_context['filter_labels'])): ?>
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-tags text-white/70"></i>
+                        <span class="text-white/90">適用中のフィルター:</span>
+                        <div class="flex gap-1 flex-wrap">
+                            <?php foreach ($search_context['filter_labels'] as $type => $label): ?>
+                            <span class="px-2 py-1 bg-white/20 rounded text-xs"><?php echo esc_html($label); ?></span>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                    <?php endif; ?>
+                    
+                    <!-- 平均金額情報 -->
+                    <?php if (!empty($search_context['stats']['avg_amount']) && $search_context['stats']['avg_amount'] > 0): ?>
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-yen-sign text-white/70"></i>
+                        <span class="text-white/90">
+                            平均金額: <strong><?php echo number_format($search_context['stats']['avg_amount'] / 10000); ?>万円</strong>
+                        </span>
+                    </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // 検索結果詳細の表示切り替え
+    function toggleSearchSummaryDetails() {
+        const details = document.getElementById('search-summary-details');
+        if (details) {
+            details.classList.toggle('hidden');
+        }
+    }
+    
+    // 検索条件クリア関数
+    function clearSearchFilters() {
+        const url = new URL(window.location.href);
+        const clearParams = ['s', 'search', 'category', 'prefecture', 'amount', 'status', 'difficulty', 'success_rate', 'paged'];
+        clearParams.forEach(param => url.searchParams.delete(param));
+        window.location.href = url.toString();
+    }
+    </script>
+    <?php endif; ?>
+
     <!-- 🔍 究極検索モーダル (Tailwind最適化版) -->
     <div id="search-modal" class="search-modal fixed inset-0 bg-gray-900/80 backdrop-blur-md z-[10000] p-4 overflow-y-auto items-center justify-center" role="dialog" aria-labelledby="search-modal-title" aria-modal="true">
         <div class="search-modal-content bg-white rounded-3xl max-w-5xl w-full mx-auto shadow-2xl transform transition-all duration-300 scale-95 opacity-0">

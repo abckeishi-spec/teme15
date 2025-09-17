@@ -489,3 +489,293 @@ function gi_get_search_stats() {
     
     return wp_parse_args($stats, $defaults);
 }
+
+/**
+ * ===================================
+ * 🎯 統合検索結果表示システム
+ * ===================================
+ * 
+ * header.php、archive-grant.php、functions.php間の
+ * 検索結果連携を強化するためのシステム
+ */
+
+/**
+ * 検索結果コンテキストデータを設定
+ * 
+ * @param array $data 検索結果の詳細情報
+ */
+function gi_set_search_results_context($data = array()) {
+    global $gi_search_results;
+    
+    $gi_search_results = wp_parse_args($data, array(
+        'total_found' => 0,
+        'search_keyword' => '',
+        'active_filters' => array(),
+        'filter_labels' => array(),
+        'search_time' => 0,
+        'page_info' => array(
+            'current' => 1,
+            'total' => 1
+        ),
+        'stats' => array()
+    ));
+    
+    // セッションにも保存（ページ遷移後も保持）
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    $_SESSION['gi_search_results'] = $gi_search_results;
+    
+    // 検索履歴の記録（統計用）
+    gi_record_search_activity($gi_search_results);
+}
+
+/**
+ * 検索結果コンテキストデータを取得
+ * 
+ * @return array|null 検索結果データまたはnull
+ */
+function gi_get_search_results_context() {
+    global $gi_search_results;
+    
+    // グローバル変数から取得
+    if (!empty($gi_search_results)) {
+        return $gi_search_results;
+    }
+    
+    // セッションから取得
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    
+    if (isset($_SESSION['gi_search_results'])) {
+        return $_SESSION['gi_search_results'];
+    }
+    
+    return null;
+}
+
+/**
+ * 検索結果メッセージを生成
+ * 
+ * @param int $found_posts 見つかった投稿数
+ * @param array $params 検索パラメータ
+ * @return string HTML形式の検索結果サマリー
+ */
+function gi_generate_search_summary($found_posts, $params) {
+    $parts = array();
+    
+    // メイン結果数
+    $parts[] = sprintf('<strong class="text-2xl font-bold text-white">%s件</strong>', number_format($found_posts));
+    
+    // 検索キーワード
+    if (!empty($params['search'])) {
+        $parts[] = sprintf('<span class="text-white/90">「%s」</span>', esc_html($params['search']));
+    }
+    
+    // カテゴリー
+    if (!empty($params['category'])) {
+        $term = get_term_by('slug', $params['category'], 'grant_category');
+        if ($term) {
+            $parts[] = sprintf('<span class="px-2 py-1 bg-blue-500/30 text-blue-100 rounded-lg text-sm">%s</span>', esc_html($term->name));
+        }
+    }
+    
+    // 都道府県
+    if (!empty($params['prefecture'])) {
+        $term = get_term_by('slug', $params['prefecture'], 'grant_prefecture');
+        if ($term) {
+            $parts[] = sprintf('<span class="px-2 py-1 bg-green-500/30 text-green-100 rounded-lg text-sm">%s</span>', esc_html($term->name));
+        }
+    }
+    
+    // ステータス
+    if (!empty($params['status'])) {
+        $status_labels = array(
+            'active' => '募集中',
+            'upcoming' => '募集予定',
+            'closed' => '募集終了'
+        );
+        $label = $status_labels[$params['status']] ?? $params['status'];
+        $parts[] = sprintf('<span class="px-2 py-1 bg-yellow-500/30 text-yellow-100 rounded-lg text-sm">%s</span>', esc_html($label));
+    }
+    
+    // 金額範囲
+    if (!empty($params['amount'])) {
+        $amount_labels = array(
+            '100' => '100万円以下',
+            '500' => '500万円以下',
+            '1000' => '1000万円以下',
+            '1000+' => '1000万円以上'
+        );
+        $label = $amount_labels[$params['amount']] ?? $params['amount'];
+        $parts[] = sprintf('<span class="px-2 py-1 bg-purple-500/30 text-purple-100 rounded-lg text-sm">%s</span>', esc_html($label));
+    }
+    
+    return implode(' ', $parts);
+}
+
+/**
+ * 検索結果統計を生成
+ * 
+ * @param WP_Query $query 検索クエリオブジェクト
+ * @param array $params 検索パラメータ
+ * @return array 統計データ
+ */
+function gi_generate_search_statistics($query, $params) {
+    $stats = array();
+    
+    if ($query->have_posts()) {
+        $active_count = 0;
+        $upcoming_count = 0;
+        $closed_count = 0;
+        $total_amount = 0;
+        $avg_amount = 0;
+        
+        // 一時的に投稿データをループして統計を計算
+        $original_post = $GLOBALS['post'] ?? null;
+        
+        while ($query->have_posts()) {
+            $query->the_post();
+            
+            $status = gi_safe_get_meta(get_the_ID(), 'application_status');
+            switch ($status) {
+                case 'open':
+                    $active_count++;
+                    break;
+                case 'upcoming':
+                    $upcoming_count++;
+                    break;
+                case 'closed':
+                    $closed_count++;
+                    break;
+            }
+            
+            // 金額統計
+            $amount_numeric = gi_safe_get_meta(get_the_ID(), 'max_amount_numeric');
+            if (is_numeric($amount_numeric) && $amount_numeric > 0) {
+                $total_amount += intval($amount_numeric);
+            }
+        }
+        
+        // 元の投稿データを復元
+        $GLOBALS['post'] = $original_post;
+        if ($original_post) {
+            setup_postdata($original_post);
+        }
+        
+        $query->rewind_posts();
+        
+        $stats = array(
+            'active_grants' => $active_count,
+            'upcoming_grants' => $upcoming_count,
+            'closed_grants' => $closed_count,
+            'total_amount' => $total_amount,
+            'avg_amount' => $query->found_posts > 0 ? ($total_amount / $query->found_posts) : 0,
+            'pages' => $query->max_num_pages,
+            'per_page' => $query->query_vars['posts_per_page'] ?? get_option('posts_per_page', 10)
+        );
+    }
+    
+    return $stats;
+}
+
+/**
+ * 検索アクティビティを記録（統計・分析用）
+ * 
+ * @param array $search_data 検索データ
+ */
+function gi_record_search_activity($search_data) {
+    // 基本的な検索統計の更新
+    $search_log = get_option('gi_search_activity_log', array());
+    
+    // 直近100件のみ保持
+    if (count($search_log) >= 100) {
+        $search_log = array_slice($search_log, -99, null, true);
+    }
+    
+    $search_log[] = array(
+        'timestamp' => current_time('timestamp'),
+        'found_posts' => $search_data['total_found'],
+        'search_keyword' => $search_data['search_keyword'],
+        'filters_used' => count($search_data['active_filters']),
+        'user_agent' => gi_safe_attr($_SERVER['HTTP_USER_AGENT'] ?? ''),
+        'ip_hash' => hash('sha256', gi_safe_attr($_SERVER['REMOTE_ADDR'] ?? ''))
+    );
+    
+    update_option('gi_search_activity_log', $search_log);
+    
+    // 人気キーワードの更新
+    if (!empty($search_data['search_keyword'])) {
+        gi_update_popular_keywords($search_data['search_keyword']);
+    }
+}
+
+/**
+ * 人気キーワードを更新
+ * 
+ * @param string $keyword 検索キーワード
+ */
+function gi_update_popular_keywords($keyword) {
+    $popular_keywords = get_option('gi_popular_keywords', array());
+    
+    $keyword = sanitize_text_field(trim($keyword));
+    if (empty($keyword)) return;
+    
+    if (isset($popular_keywords[$keyword])) {
+        $popular_keywords[$keyword]++;
+    } else {
+        $popular_keywords[$keyword] = 1;
+    }
+    
+    // 人気順でソート
+    arsort($popular_keywords);
+    
+    // 上位50件のみ保持
+    $popular_keywords = array_slice($popular_keywords, 0, 50, true);
+    
+    update_option('gi_popular_keywords', $popular_keywords);
+}
+
+/**
+ * 人気キーワードを取得
+ * 
+ * @param int $limit 取得件数
+ * @return array 人気キーワードの配列
+ */
+function gi_get_popular_keywords($limit = 10) {
+    $popular_keywords = get_option('gi_popular_keywords', array());
+    return array_slice($popular_keywords, 0, $limit, true);
+}
+
+/**
+ * 検索フィルターをクリアするURL生成
+ * 
+ * @return string クリア用URL
+ */
+function gi_get_clear_filters_url() {
+    $url = remove_query_arg(array(
+        's', 'search', 'category', 'prefecture', 
+        'amount', 'status', 'difficulty', 'success_rate', 'paged'
+    ));
+    return $url;
+}
+
+/**
+ * アクティブフィルター数を取得
+ * 
+ * @param array $params 検索パラメータ
+ * @return int アクティブなフィルター数
+ */
+function gi_count_active_filters($params) {
+    $filter_keys = array('search', 'category', 'prefecture', 'amount', 'status', 'difficulty', 'success_rate');
+    $active_count = 0;
+    
+    foreach ($filter_keys as $key) {
+        if (!empty($params[$key])) {
+            $active_count++;
+        }
+    }
+    
+    return $active_count;
+}

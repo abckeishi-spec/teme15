@@ -212,6 +212,69 @@ switch($search_params['sort']) {
 // クエリ実行
 $grants_query = new WP_Query($initial_args);
 
+// 🎯 検索結果コンテキストの設定（統合検索結果表示システム）
+$search_context_data = array(
+    'total_found' => $grants_query->found_posts,
+    'search_keyword' => $search_params['search'],
+    'active_filters' => array_filter($search_params, function($value, $key) {
+        return !empty($value) && !in_array($key, ['sort', 'view', 'page']);
+    }, ARRAY_FILTER_USE_BOTH),
+    'filter_labels' => array(),
+    'search_time' => 0,
+    'page_info' => array(
+        'current' => $search_params['page'],
+        'total' => $grants_query->max_num_pages
+    ),
+    'stats' => function_exists('gi_generate_search_statistics') ? 
+        gi_generate_search_statistics($grants_query, $search_params) : array()
+);
+
+// フィルターラベルの生成
+if (!empty($search_params['category'])) {
+    $cat_term = get_term_by('slug', $search_params['category'], 'grant_category');
+    if ($cat_term && !is_wp_error($cat_term)) {
+        $search_context_data['filter_labels']['category'] = $cat_term->name;
+    }
+}
+
+if (!empty($search_params['prefecture'])) {
+    $pref_term = get_term_by('slug', $search_params['prefecture'], 'grant_prefecture');
+    if ($pref_term && !is_wp_error($pref_term)) {
+        $search_context_data['filter_labels']['prefecture'] = $pref_term->name;
+    }
+}
+
+// ステータスラベルの設定
+if (!empty($search_params['status'])) {
+    $status_labels = array(
+        'active' => '募集中',
+        'upcoming' => '募集予定', 
+        'closed' => '募集終了'
+    );
+    if (isset($status_labels[$search_params['status']])) {
+        $search_context_data['filter_labels']['status'] = $status_labels[$search_params['status']];
+    }
+}
+
+// 金額ラベルの設定
+if (!empty($search_params['amount'])) {
+    $amount_labels = array(
+        '0-100' => '100万円以下',
+        '100-500' => '100万円〜500万円',
+        '500-1000' => '500万円〜1000万円',
+        '1000-3000' => '1000万円〜3000万円',
+        '3000+' => '3000万円以上'
+    );
+    if (isset($amount_labels[$search_params['amount']])) {
+        $search_context_data['filter_labels']['amount'] = $amount_labels[$search_params['amount']];
+    }
+}
+
+// コンテキストを設定（functions.phpの統合関数を使用）
+if (function_exists('gi_set_search_results_context')) {
+    gi_set_search_results_context($search_context_data);
+}
+
 // プリフェッチ（パフォーマンス最適化） - 修正版
 if ($grants_query->have_posts()) {
     $post_ids = array();
@@ -1398,6 +1461,159 @@ $all_prefectures = get_terms([
                         <!-- フィルタータグがここに動的に追加される -->
                     </div>
 
+                    <?php if ($grants_query->found_posts > 0): ?>
+                    <!-- 🎯 検索統計ウィジェット（統合検索結果表示システム） -->
+                    <div id="search-stats-widget" class="search-stats-widget bg-white rounded-2xl shadow-lg p-6 mb-6 animate-fade-in border border-gray-100 hover:shadow-xl transition-shadow duration-300">
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
+                            <!-- 検索結果数 -->
+                            <div class="stat-item group">
+                                <div class="stat-icon w-12 h-12 bg-gradient-to-br from-gi-primary-500 to-gi-primary-600 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:scale-110 transition-transform duration-200">
+                                    <i class="fas fa-search text-white text-xl"></i>
+                                </div>
+                                <div class="text-3xl font-bold text-gi-primary-600 mb-1">
+                                    <span id="stats-total-found"><?php echo number_format($grants_query->found_posts); ?></span>
+                                </div>
+                                <div class="text-sm text-gray-600">検索結果</div>
+                            </div>
+                            
+                            <!-- 募集中数 -->
+                            <div class="stat-item group">
+                                <div class="stat-icon w-12 h-12 bg-gradient-to-br from-green-500 to-green-600 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:scale-110 transition-transform duration-200">
+                                    <i class="fas fa-clock text-white text-xl"></i>
+                                </div>
+                                <div class="text-3xl font-bold text-green-600 mb-1">
+                                    <span id="stats-active-grants">
+                                        <?php 
+                                        $active_count = 0;
+                                        if ($grants_query->have_posts()) {
+                                            $temp_posts = $grants_query->posts;
+                                            foreach ($temp_posts as $temp_post) {
+                                                $status = gi_safe_get_meta($temp_post->ID, 'application_status');
+                                                if ($status === 'open') $active_count++;
+                                            }
+                                        }
+                                        echo number_format($active_count);
+                                        ?>
+                                    </span>
+                                </div>
+                                <div class="text-sm text-gray-600">募集中</div>
+                            </div>
+                            
+                            <!-- ページ数 -->
+                            <div class="stat-item group">
+                                <div class="stat-icon w-12 h-12 bg-gradient-to-br from-purple-500 to-purple-600 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:scale-110 transition-transform duration-200">
+                                    <i class="fas fa-file-alt text-white text-xl"></i>
+                                </div>
+                                <div class="text-3xl font-bold text-purple-600 mb-1">
+                                    <span id="stats-total-pages"><?php echo $grants_query->max_num_pages; ?></span>
+                                </div>
+                                <div class="text-sm text-gray-600">ページ数</div>
+                            </div>
+                            
+                            <!-- フィルター条件数 -->
+                            <div class="stat-item group">
+                                <div class="stat-icon w-12 h-12 bg-gradient-to-br from-orange-500 to-orange-600 rounded-full flex items-center justify-center mx-auto mb-2 group-hover:scale-110 transition-transform duration-200">
+                                    <i class="fas fa-filter text-white text-xl"></i>
+                                </div>
+                                <div class="text-3xl font-bold text-orange-600 mb-1">
+                                    <span id="stats-active-filters">
+                                        <?php echo function_exists('gi_count_active_filters') ? gi_count_active_filters($search_params) : count(array_filter($search_params)); ?>
+                                    </span>
+                                </div>
+                                <div class="text-sm text-gray-600">絞り込み条件</div>
+                            </div>
+                        </div>
+                        
+                        <!-- 拡張統計情報（折り畳み可能） -->
+                        <div class="mt-4 pt-4 border-t border-gray-100">
+                            <button type="button" 
+                                    onclick="toggleExtendedStats()"
+                                    class="flex items-center gap-2 text-sm text-gray-600 hover:text-gi-primary-600 transition-colors duration-200 mx-auto">
+                                <span>詳細統計を表示</span>
+                                <i class="fas fa-chevron-down transform transition-transform duration-200" id="extended-stats-icon"></i>
+                            </button>
+                            
+                            <div id="extended-stats" class="hidden mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                                <!-- 平均金額 -->
+                                <div class="text-center p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-lg font-semibold text-gray-700 mb-1">
+                                        <?php 
+                                        $total_amount = 0;
+                                        $count_with_amount = 0;
+                                        if ($grants_query->have_posts()) {
+                                            foreach ($grants_query->posts as $temp_post) {
+                                                $amount = gi_safe_get_meta($temp_post->ID, 'max_amount_numeric');
+                                                if (is_numeric($amount) && $amount > 0) {
+                                                    $total_amount += intval($amount);
+                                                    $count_with_amount++;
+                                                }
+                                            }
+                                        }
+                                        $avg_amount = $count_with_amount > 0 ? ($total_amount / $count_with_amount) : 0;
+                                        echo $avg_amount > 0 ? number_format($avg_amount / 10000) . '万円' : '未設定';
+                                        ?>
+                                    </div>
+                                    <div class="text-gray-500">平均助成額</div>
+                                </div>
+                                
+                                <!-- 最高金額 -->
+                                <div class="text-center p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-lg font-semibold text-gray-700 mb-1">
+                                        <?php 
+                                        $max_amount = 0;
+                                        if ($grants_query->have_posts()) {
+                                            foreach ($grants_query->posts as $temp_post) {
+                                                $amount = gi_safe_get_meta($temp_post->ID, 'max_amount_numeric');
+                                                if (is_numeric($amount) && $amount > $max_amount) {
+                                                    $max_amount = intval($amount);
+                                                }
+                                            }
+                                        }
+                                        echo $max_amount > 0 ? number_format($max_amount / 10000) . '万円' : '未設定';
+                                        ?>
+                                    </div>
+                                    <div class="text-gray-500">最高助成額</div>
+                                </div>
+                                
+                                <!-- カテゴリー分布 -->
+                                <div class="text-center p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-lg font-semibold text-gray-700 mb-1">
+                                        <?php 
+                                        $category_count = 0;
+                                        if ($grants_query->have_posts()) {
+                                            $categories = array();
+                                            foreach ($grants_query->posts as $temp_post) {
+                                                $terms = get_the_terms($temp_post->ID, 'grant_category');
+                                                if ($terms && !is_wp_error($terms)) {
+                                                    foreach ($terms as $term) {
+                                                        $categories[$term->slug] = true;
+                                                    }
+                                                }
+                                            }
+                                            $category_count = count($categories);
+                                        }
+                                        echo $category_count;
+                                        ?>
+                                    </div>
+                                    <div class="text-gray-500">関連カテゴリ</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <script>
+                    function toggleExtendedStats() {
+                        const extendedStats = document.getElementById('extended-stats');
+                        const icon = document.getElementById('extended-stats-icon');
+                        
+                        if (extendedStats && icon) {
+                            extendedStats.classList.toggle('hidden');
+                            icon.classList.toggle('rotate-180');
+                        }
+                    }
+                    </script>
+                    <?php endif; ?>
+
                     <div id="grants-container" class="grants-container">
                         <div id="grants-display" class="grants-display">
                             <?php if ($grants_query->have_posts()): ?>
@@ -2051,6 +2267,229 @@ $all_prefectures = get_terms([
                 this.elements.pagination_container.innerHTML = pagination.html;
                 this.bindPaginationEvents();
             }
+            
+            // 🎯 統合検索結果システム: ヘッダーの検索結果バーを動的に更新
+            this.updateSearchResultsBar(data);
+            
+            // 🎯 検索統計ウィジェットの更新
+            this.updateSearchStatsWidget(data);
+        },
+        
+        // 🎯 検索結果バーの動的更新（統合検索結果表示システム）
+        updateSearchResultsBar(data) {
+            const { found_posts, stats = {} } = data;
+            let resultsBar = document.getElementById('search-results-bar');
+            
+            // 検索結果バーが存在しない場合は作成
+            if (!resultsBar && found_posts > 0) {
+                const header = document.querySelector('header');
+                if (header) {
+                    resultsBar = document.createElement('div');
+                    resultsBar.id = 'search-results-bar';
+                    resultsBar.className = 'bg-gradient-to-r from-gi-primary-500 to-gi-accent-600 text-white shadow-lg transition-all duration-300 animate-slide-up border-b-4 border-gi-primary-700';
+                    header.insertAdjacentElement('afterend', resultsBar);
+                }
+            }
+            
+            if (resultsBar) {
+                if (found_posts === 0) {
+                    // 検索結果が0件の場合はバーを非表示
+                    resultsBar.style.display = 'none';
+                    return;
+                }
+                
+                resultsBar.style.display = 'block';
+                const summaryHtml = this.generateSearchSummaryHtml(found_posts);
+                const statsHtml = this.generateStatsHtml(stats);
+                const activeFiltersCount = this.getActiveFiltersCount();
+                
+                resultsBar.innerHTML = `
+                    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+                        <div class="flex flex-col lg:flex-row items-center justify-between gap-4">
+                            <!-- 検索結果情報 -->
+                            <div class="flex items-center gap-4 flex-wrap">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center animate-pulse-soft">
+                                        <i class="fas fa-search text-lg"></i>
+                                    </div>
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        ${summaryHtml}
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- 統計情報 -->
+                            ${statsHtml}
+                            
+                            <!-- アクションボタン -->
+                            <div class="flex items-center gap-2">
+                                ${activeFiltersCount > 0 ? `
+                                    <button type="button" onclick="GrantArchive.clearAllFilters(); GrantArchive.loadGrants();"
+                                            class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                                        <i class="fas fa-times"></i><span>条件クリア</span>
+                                    </button>
+                                ` : ''}
+                                <button type="button" onclick="document.getElementById('desktop-search-btn').click()"
+                                        class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                                    <i class="fas fa-filter"></i><span>絞り込み</span>
+                                </button>
+                                <button type="button" onclick="toggleSearchSummaryDetails()"
+                                        class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-xl transition-all duration-200 text-sm font-medium flex items-center gap-2 hover:scale-105">
+                                    <i class="fas fa-info-circle"></i><span>詳細</span>
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <!-- 詳細情報エリア（動的生成） -->
+                        <div id="search-summary-details" class="mt-3 pt-3 border-t border-white/20 text-sm hidden">
+                            ${this.generateDetailedSummaryHtml(data)}
+                        </div>
+                    </div>
+                `;
+            }
+        },
+        
+        // 検索結果サマリーHTML生成
+        generateSearchSummaryHtml(found_posts) {
+            let parts = [`<strong class="text-2xl font-bold text-white">${found_posts.toLocaleString()}件</strong>`];
+            
+            if (this.state.filters.search) {
+                parts.push(`<span class="text-white/90">「${this.state.filters.search}」</span>`);
+            }
+            
+            // カテゴリー名の表示
+            if (this.state.filters.categories && this.state.filters.categories.length > 0) {
+                this.state.filters.categories.forEach(cat => {
+                    if (cat) parts.push(`<span class="px-2 py-1 bg-blue-500/30 text-blue-100 rounded-lg text-sm">${cat}</span>`);
+                });
+            }
+            
+            // 都道府県名の表示
+            if (this.state.filters.prefectures && this.state.filters.prefectures.length > 0) {
+                this.state.filters.prefectures.forEach(pref => {
+                    if (pref) parts.push(`<span class="px-2 py-1 bg-green-500/30 text-green-100 rounded-lg text-sm">${pref}</span>`);
+                });
+            }
+            
+            return parts.join(' ');
+        },
+        
+        // 統計HTML生成
+        generateStatsHtml(stats) {
+            if (!stats || Object.keys(stats).length === 0) return '';
+            
+            let statsItems = [];
+            if (stats.active_grants !== undefined) {
+                statsItems.push(`
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-clock text-green-300"></i>
+                        <span class="text-white/90">募集中 <strong>${stats.active_grants.toLocaleString()}件</strong></span>
+                    </div>
+                `);
+            }
+            
+            if (stats.upcoming_grants !== undefined) {
+                statsItems.push(`
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-calendar-alt text-blue-300"></i>
+                        <span class="text-white/90">募集予定 <strong>${stats.upcoming_grants.toLocaleString()}件</strong></span>
+                    </div>
+                `);
+            }
+            
+            return statsItems.length > 0 ? `
+                <div class="hidden md:flex items-center gap-4 text-sm">
+                    ${statsItems.join('')}
+                </div>
+            ` : '';
+        },
+        
+        // 詳細サマリーHTML生成
+        generateDetailedSummaryHtml(data) {
+            const { pagination = {}, stats = {} } = data;
+            let items = [];
+            
+            // ページ情報
+            if (pagination.current_page && pagination.total_pages) {
+                items.push(`
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-file-alt text-white/70"></i>
+                        <span class="text-white/90">
+                            ページ <strong>${pagination.current_page}</strong> / <strong>${pagination.total_pages}</strong>
+                            ${pagination.per_page ? `（1ページ<strong>${pagination.per_page}件</strong>表示）` : ''}
+                        </span>
+                    </div>
+                `);
+            }
+            
+            // 平均金額
+            if (stats.avg_amount > 0) {
+                items.push(`
+                    <div class="flex items-center gap-2">
+                        <i class="fas fa-yen-sign text-white/70"></i>
+                        <span class="text-white/90">
+                            平均金額: <strong>${Math.round(stats.avg_amount / 10000).toLocaleString()}万円</strong>
+                        </span>
+                    </div>
+                `);
+            }
+            
+            return items.length > 0 ? `
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    ${items.join('')}
+                </div>
+            ` : '';
+        },
+        
+        // アクティブフィルター数を取得
+        getActiveFiltersCount() {
+            let count = 0;
+            if (this.state.filters.search) count++;
+            if (this.state.filters.categories && this.state.filters.categories.length > 0) count++;
+            if (this.state.filters.prefectures && this.state.filters.prefectures.length > 0) count++;
+            if (this.state.filters.amount && this.state.filters.amount.length > 0) count++;
+            if (this.state.filters.status && this.state.filters.status.length > 0) count++;
+            if (this.state.filters.difficulty && this.state.filters.difficulty.length > 0) count++;
+            if (this.state.filters.success_rate && this.state.filters.success_rate.length > 0) count++;
+            return count;
+        },
+        
+        // 🎯 検索統計ウィジェットの更新（統合検索結果表示システム）
+        updateSearchStatsWidget(data) {
+            const { found_posts, stats = {}, pagination = {} } = data;
+            const statsWidget = document.getElementById('search-stats-widget');
+            
+            if (!statsWidget) return;
+            
+            // 検索結果が0件の場合はウィジェットを非表示
+            if (found_posts === 0) {
+                statsWidget.style.display = 'none';
+                return;
+            }
+            
+            statsWidget.style.display = 'block';
+            
+            // 各統計値を更新
+            const updateStat = (id, value) => {
+                const element = document.getElementById(id);
+                if (element) {
+                    // アニメーション効果付きで値を更新
+                    const currentValue = parseInt(element.textContent.replace(/,/g, '')) || 0;
+                    if (currentValue !== value) {
+                        element.style.transform = 'scale(1.1)';
+                        setTimeout(() => {
+                            element.textContent = value.toLocaleString();
+                            element.style.transform = 'scale(1)';
+                        }, 150);
+                    }
+                }
+            };
+            
+            // 基本統計の更新
+            updateStat('stats-total-found', found_posts);
+            updateStat('stats-active-grants', stats.active_grants || 0);
+            updateStat('stats-total-pages', pagination.total_pages || 1);
+            updateStat('stats-active-filters', this.getActiveFiltersCount());
         },
         
         // カードイベントをバインド
